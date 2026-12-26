@@ -10,9 +10,9 @@ A personal workout and nutrition tracker for two people, built as an installable
 
 ## What it does
 
-- **Two users, two programs.** Each user has their own training program and their own exercise screen; the weeks → sessions → exercises → sets structure is shared.
+- **Two users, two programs.** Each user has their own training program; the exercise screen and the weeks → sessions → exercises → sets structure is shared.
 - **Set logging.** Weight, reps and RIR (reps in reserve) per set, with completion rolling up from set to exercise, session and week.
-- **Progression coaching.** For rep-range programs the app applies double progression: once every set reaches the top of the range it tells you to add weight, otherwise to add a rep. It shows last week's numbers under each set and marks personal records (estimated 1RM, Epley formula).
+- **Progression coaching.** The app applies double progression: once every set reaches the top of the range it tells you to add weight, otherwise to add a rep. It shows the previous workout's numbers under each set and marks personal records (estimated 1RM, Epley formula).
 - **Rest timer.** Starts automatically when a set is completed. It stores the end time rather than counting down, so it stays correct while the phone is locked.
 - **Progress charts.** Heaviest set per week for every exercise, plus body weight and waist over time (hand-written SVG, no chart library).
 - **Nutrition.** A per-user meal plan with daily check-offs, calorie-matched alternatives for each food, and a daily calories/macros summary.
@@ -37,7 +37,6 @@ There is no backend. All data lives in the browser's IndexedDB on each phone.
 src/
   db/index.ts            Database schema, versioned migrations, program templates, seeding
   pages/                 One file per screen (weeks, week, session, exercise, nutrition, body)
-  pages/ExerciseRoute    Chooses the exercise screen by the program the exercise belongs to
   pages/ProExercisePage  Rep ranges, today's target, records, progress chart
   timer/                 Global rest-timer store (useSyncExternalStore) and its floating bar
   hooks/                 Current user (shared store over localStorage), current program
