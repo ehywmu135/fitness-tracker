@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import LineChart from '../components/LineChart'
 import { db, type SetLog } from '../db'
 import { useCurrentUser } from '../hooks/useCurrentUser'
+import { sessionProgram } from '../hooks/useProgram'
 import { RestStartButton, RestTimerBar } from '../timer/RestTimerBar'
 import { formatTime, startRest } from '../timer/restTimer'
 
@@ -21,6 +22,12 @@ function fmtKg(n: number) {
 // A number range that always reads low–high (left to right), even inside Hebrew text
 function range(low: number, high: number) {
   return `⁦${fmtKg(low)}–${fmtKg(high)}⁩`
+}
+
+// Yael's program stores one rep target (the top of the range). The bottom is derived
+// here, with the same ranges Ohad's program uses: 8–10, 10–12, 12–15.
+function defaultRepMin(repMax: number) {
+  return repMax >= 15 ? repMax - 3 : Math.max(1, repMax - 2)
 }
 
 interface SetRowProps {
@@ -46,7 +53,7 @@ function SetRow({ setNumber, log, prevLog, repMin, repMax, isRecord, onSave }: S
     if (log?.rir != null) setRir(String(log.rir))
   }, [log?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // For Ohad a set counts as done with weight + reps (RIR is optional)
+  // A set counts as done with weight + reps (RIR is optional)
   const isComplete = log?.weightKg != null && log?.reps != null
   const inputClass =
     'w-full text-center bg-[#2a2a2a] rounded-lg py-2.5 text-white text-base font-semibold outline-none focus:ring-1 focus:ring-teal-400 placeholder:text-[#555]'
@@ -122,8 +129,8 @@ export default function ProExercisePage() {
     [exercise?.sessionId]
   )
 
-  // Every time this same exercise appears in Ohad's program (one per week), with my logs
-  const history = useLiveQuery(async () => {
+  // Every time this same exercise appears in this program (can be more than once a week), with my logs
+  const data = useLiveQuery(async () => {
     if (!userId || !exercise) return undefined
     const [sessions, weeks, allExercises, logs] = await Promise.all([
       db.sessions.toArray(),
@@ -133,34 +140,45 @@ export default function ProExercisePage() {
     ])
     const sessionById = new Map(sessions.map((s) => [s.id, s]))
     const weekNumberById = new Map(weeks.map((w) => [w.id, w.weekNumber]))
-    return allExercises
-      .filter((e) => e.name === exercise.name && sessionById.get(e.sessionId)?.program === 'ohad')
+    const currentSession = sessionById.get(exercise.sessionId)
+    if (!currentSession) return undefined
+    const program = sessionProgram(currentSession)
+    const history = allExercises
+      .filter((e) => {
+        const s = sessionById.get(e.sessionId)
+        return e.name === exercise.name && !!s && sessionProgram(s) === program
+      })
       .map((e) => ({
         exerciseId: e.id,
         weekNumber: weekNumberById.get(sessionById.get(e.sessionId)!.weekId) ?? 0,
+        sessionNumber: sessionById.get(e.sessionId)!.sessionNumber,
         logs: logs.filter((l) => l.exerciseId === e.id),
       }))
-      .sort((a, b) => a.weekNumber - b.weekNumber)
+      .sort((a, b) => a.weekNumber - b.weekNumber || a.sessionNumber - b.sessionNumber)
+    return { program, history }
   }, [exercise?.id, exercise?.name, userId])
 
-  if (!exercise || !siblings || !history) return null
+  if (!exercise || !siblings || !data) return null
+
+  const { program, history } = data
+  // Hebrew instructions are gendered
+  const say = (male: string, female: string) => (program === 'yael' ? female : male)
 
   const repMax = exercise.targetReps
-  const repMin = exercise.repMin ?? repMax
+  const repMin = exercise.repMin ?? defaultRepMin(repMax)
   const restSeconds = exercise.restSeconds ?? 90
   const setNumbers = Array.from({ length: exercise.targetSets }, (_, i) => i + 1)
 
   const done = (l: SetLog) => l.weightKg != null && l.reps != null
   const current = history.find((h) => h.exerciseId === exercise.id)
-  const currentWeek = current?.weekNumber ?? 0
   const setLogs = current?.logs ?? []
-  const earlier = history.filter((h) => h.weekNumber < currentWeek && h.logs.some(done))
-  const last = earlier[earlier.length - 1] // most recent earlier week that has data
+  const earlier = history.slice(0, Math.max(0, history.findIndex((h) => h.exerciseId === exercise.id))).filter((h) => h.logs.some(done))
+  const last = earlier[earlier.length - 1] // most recent earlier workout that has data
 
   const getLog = (n: number) => setLogs.find((l) => l.setNumber === n)
   const getPrevLog = (n: number) => last?.logs.find((l) => l.setNumber === n)
 
-  // --- personal record: best estimated 1RM before this week
+  // --- personal record: best estimated 1RM before this workout
   const bestBefore = Math.max(
     0,
     ...earlier.flatMap((h) => h.logs.filter(done).map((l) => e1rm(l.weightKg!, l.reps!)))
@@ -172,8 +190,8 @@ export default function ProExercisePage() {
   let target: { title: string; detail: string }
   if (!last) {
     target = {
-      title: `בחר משקל ל-${range(repMin, repMax)} חזרות`,
-      detail: `משקל שמשאיר לך ${range(1, 2)} חזרות ברזרבה בסוף כל סט. מהשבוע הבא האפליקציה תגיד לך מתי להעלות.`,
+      title: `${say('בחר', 'בחרי')} משקל ל-${range(repMin, repMax)} חזרות`,
+      detail: `משקל שמשאיר לך ${range(1, 2)} חזרות ברזרבה בסוף כל סט. מהפעם הבאה האפליקציה תגיד לך מתי להעלות.`,
     }
   } else {
     const lastDone = last.logs.filter(done)
@@ -184,24 +202,25 @@ export default function ProExercisePage() {
     if (filledRange) {
       const next = topWeight >= 40 ? `${fmtKg(topWeight + 2.5)} ק"ג` : `${range(topWeight + 1, topWeight + 2)} ק"ג`
       target = {
-        title: `העלה משקל ← ${next}`,
-        detail: `פעם קודמת מילאת את הטווח (${repsText} חזרות ב-${fmtKg(topWeight)} ק"ג). התחל מחדש מ-${repMin} חזרות ומעלה.`,
+        title: `${say('העלה', 'העלי')} משקל ← ${next}`,
+        detail: `פעם קודמת מילאת את הטווח (${repsText} חזרות ב-${fmtKg(topWeight)} ק"ג). ${say('התחל', 'התחילי')} מחדש מ-${repMin} חזרות ומעלה.`,
       }
     } else {
       target = {
-        title: `${fmtKg(topWeight)} ק"ג — הוסף חזרה`,
-        detail: `פעם קודמת: ${repsText} חזרות. נסה להוסיף חזרה אחת לפחות בסט אחד. כשתגיע ל-${repMax} בכל הסטים — מעלים משקל.`,
+        title: `${fmtKg(topWeight)} ק"ג — ${say('הוסף', 'הוסיפי')} חזרה`,
+        detail: `פעם קודמת: ${repsText} חזרות. ${say('נסה', 'נסי')} להוסיף חזרה אחת לפחות בסט אחד. ${say('כשתגיע', 'כשתגיעי')} ל-${repMax} בכל הסטים — מעלים משקל.`,
       }
     }
   }
 
   // --- progress chart: heaviest set of each week
-  const chartPoints = history
-    .filter((h) => h.logs.some(done))
-    .map((h) => ({
-      label: `ש׳${h.weekNumber}`,
-      value: Math.max(...h.logs.filter(done).map((l) => l.weightKg!)),
-    }))
+  const heaviestByWeek = new Map<number, number>()
+  for (const h of history) {
+    for (const l of h.logs.filter(done)) {
+      heaviestByWeek.set(h.weekNumber, Math.max(heaviestByWeek.get(h.weekNumber) ?? 0, l.weightKg!))
+    }
+  }
+  const chartPoints = [...heaviestByWeek].map(([week, value]) => ({ label: `ש׳${week}`, value }))
 
   const myIndex = siblings.findIndex((e) => e.id === exercise.id)
   const prevEx = siblings[myIndex - 1]
@@ -352,7 +371,7 @@ export default function ProExercisePage() {
             <LineChart points={chartPoints} unit={'ק"ג'} />
           </div>
         ) : (
-          <p className="text-gray-500 text-xs mt-1">הגרף יופיע אחרי שתתעד את התרגיל בשני שבועות לפחות.</p>
+          <p className="text-gray-500 text-xs mt-1">הגרף יופיע אחרי {say('שתתעד', 'שתתעדי')} את התרגיל בשני שבועות לפחות.</p>
         )}
       </div>
 

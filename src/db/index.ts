@@ -186,6 +186,41 @@ class FitnessDB extends Dexie {
           await addProgramSessions(sessions, exercises, w.id, 'ohad')
         }
       })
+    // v9: two exercises replaced in Ohad's program. Exercises that already have
+    // logged sets keep their old name, so past results are not relabelled.
+    this.version(9).upgrade(async (tx) => {
+      const replacements: Record<string, Partial<Exercise>> = {
+        'סקוואט אחורי בסמית מאשין': {
+          name: 'פשיטת ברכיים בישיבה',
+          muscleGroup: 'רגליים - ארבע ראשי',
+          repMin: 10,
+          targetReps: 12,
+          restSeconds: 90,
+          imageUrl: '/exercises/o-leg-extension.jpg',
+        },
+        'סקוואט בולגרי (רגל אחורית על ספסל)': {
+          name: 'לחיצת רגליים בשיפוע במכונה',
+          muscleGroup: 'רגליים - ארבע ראשי',
+          repMin: 10,
+          targetReps: 12,
+          restSeconds: 150,
+          imageUrl: '/exercises/t2-ex1-leg-press.jpg',
+        },
+      }
+      const logs: SetLog[] = await tx.table('setLogs').toArray()
+      const loggedIds = new Set(
+        logs.filter((l) => l.weightKg != null || l.reps != null || l.rir != null).map((l) => l.exerciseId),
+      )
+      const sessions: Session[] = await tx.table('sessions').toArray()
+      const ohadIds = new Set(sessions.filter((s) => s.program === 'ohad').map((s) => s.id))
+      await tx.table('exercises').toCollection().modify((e: Exercise) => {
+        const next = replacements[e.name]
+        if (next && ohadIds.has(e.sessionId) && !loggedIds.has(e.id)) Object.assign(e, next)
+      })
+      await tx.table('sessions').toCollection().modify((s: Session) => {
+        if (s.program === 'ohad' && s.focus === 'סקוואט · חזה עליון · גב') s.focus = 'רגליים · חזה עליון · גב'
+      })
+    })
   }
 }
 
@@ -261,10 +296,10 @@ const SESSION_TEMPLATES: SessionTemplate[] = [
 const OHAD_TEMPLATES: SessionTemplate[] = [
   {
     name: 'אימון A',
-    focus: 'סקוואט · חזה עליון · גב',
+    focus: 'רגליים · חזה עליון · גב',
     estimatedMinutes: 75,
     exercises: [
-      { name: 'סקוואט אחורי בסמית מאשין',                   muscleGroup: 'רגליים - ארבע ראשי', repMin: 6,  targetReps: 10, restSeconds: 180, imageUrl: '/exercises/t3-ex2-squat-smith.jpg' },
+      { name: 'פשיטת ברכיים בישיבה',                        muscleGroup: 'רגליים - ארבע ראשי', repMin: 10, targetReps: 12, restSeconds: 90,  imageUrl: '/exercises/o-leg-extension.jpg' },
       { name: 'לחיצת חזה בשיפוע חיובי כנגד משקולות יד',      muscleGroup: 'חזה - עליון',        repMin: 8,  targetReps: 10, restSeconds: 150, imageUrl: '/exercises/o-incline-db-press.jpg' },
       { name: 'פול דאון באחיזה רחבה כנגד מוט',              muscleGroup: 'גב - משיכות',        repMin: 8,  targetReps: 10, restSeconds: 120, imageUrl: '/exercises/t3-ex4-lat-pulldown.jpg' },
       { name: 'כפיפת ברך בישיבה במכונה',                     muscleGroup: 'רגליים - המסטרינג',  repMin: 10, targetReps: 12, restSeconds: 90,  imageUrl: '/exercises/t2-ex4-leg-curl.jpg' },
@@ -294,7 +329,7 @@ const OHAD_TEMPLATES: SessionTemplate[] = [
     exercises: [
       { name: 'לחיצת חזה בשכיבה כנגד מוט',             muscleGroup: 'חזה - אמצעי',              repMin: 6,  targetReps: 10, restSeconds: 180, imageUrl: '/exercises/o-bench-press.jpg' },
       { name: 'פול דאון באחיזה נייטרלית כנגד משולש',    muscleGroup: 'גב - משיכות',              repMin: 8,  targetReps: 10, restSeconds: 120, imageUrl: '/exercises/t1-ex5-lat-pulldown.jpeg' },
-      { name: 'סקוואט בולגרי (רגל אחורית על ספסל)',   muscleGroup: 'רגליים - ארבע ראשי וישבן', repMin: 8,  targetReps: 10, restSeconds: 150, imageUrl: '/exercises/o-bulgarian-split-squat.jpg' },
+      { name: 'לחיצת רגליים בשיפוע במכונה',            muscleGroup: 'רגליים - ארבע ראשי',       repMin: 10, targetReps: 12, restSeconds: 150, imageUrl: '/exercises/t2-ex1-leg-press.jpg' },
       { name: 'פשיטת גו בכסא רומי בתוספת משקל',        muscleGroup: 'רגליים - המסטרינג וישבן',  repMin: 10, targetReps: 12, restSeconds: 90,  imageUrl: '/exercises/t2-ex2-back-extension.jpg' },
       { name: 'הרחקת כתף לצד כנגד כבל תחתון',          muscleGroup: 'כתפיים - אמצעית',          repMin: 12, targetReps: 15, restSeconds: 60,  imageUrl: '/exercises/o-cable-lateral-raise.jpg' },
       { name: 'כפיפות מרפקים בשיפוע כנגד משקולות יד',  muscleGroup: 'ידיים - יד קדמית',         repMin: 10, targetReps: 12, restSeconds: 75,  imageUrl: '/exercises/o-incline-db-curl.jpg' },
